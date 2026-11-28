@@ -32,8 +32,6 @@ targets: [
 ]
 ```
 
-For a local checkout, use `.package(path: "../eventbus")` and set the product's `package:` argument to the local directory name.
-
 ## Quick start
 
 Register a subscription before publishing. After shutdown, the consumer can read the remaining buffered events and exit.

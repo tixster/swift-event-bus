@@ -88,16 +88,18 @@ func backendSelection() {
     #endif
 }
 
-@Test func olderAppleBackendsCanMutateState() {
-    let legacy = NSLockStorage(0)
-    legacy.withLock { $0 += 1 }
-    #expect(legacy.withLock { $0 } == 1)
+#if canImport(Darwin)
+    @Test func olderAppleBackendsCanMutateState() {
+        let legacy = NSLockStorage(0)
+        legacy.withLock { $0 += 1 }
+        #expect(legacy.withLock { $0 } == 1)
 
-    #if canImport(os)
-    if #available(iOS 16, macOS 13, tvOS 16, watchOS 9, visionOS 1, *) {
-        let unfair = UnfairLockStorage(0)
-        unfair.withLock { $0 += 1 }
-        #expect(unfair.withLock { $0 } == 1)
+        #if canImport(os)
+            if #available(iOS 16, macOS 13, tvOS 16, watchOS 9, visionOS 1, *) {
+                let unfair = UnfairLockStorage(0)
+                unfair.withLock { $0 += 1 }
+                #expect(unfair.withLock { $0 } == 1)
+            }
+        #endif
     }
-    #endif
-}
+#endif
