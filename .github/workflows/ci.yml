@@ -1,0 +1,53 @@
+name: Swift CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ${{ matrix.runner }}
+    container: ${{ matrix.container }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, xcode-27]
+        traits: [default, Dependencies, SwiftLog, Metrics, Tracing, OpenTelemetry, OpenTelemetrySDK, OSSignposts, Observability, Full]
+        include:
+          - runner: ubuntu-24.04
+            container: swift:6.4.3-noble
+          - runner: xcode-27
+            container: ''
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 27.2
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+      - name: Validate manifest and run Swift Testing
+        env:
+          PACKAGE_TRAITS: ${{ matrix.traits }}
+        shell: bash
+        run: |
+          swift --version
+          swift package dump-package > /dev/null
+          if [ "$PACKAGE_TRAITS" = default ]; then
+            swift test
+          else
+            swift test --traits "$PACKAGE_TRAITS"
+          fi
+
+  ios15:
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile arm64 with iOS 15 deployment target
+        run: |
+          sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
+          swift build --triple arm64-apple-ios15.0 \
+            --sdk "$(xcrun --sdk iphoneos --show-sdk-path)" \
+            --traits Full --target EventBus
