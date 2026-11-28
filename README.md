@@ -5,6 +5,7 @@
 [![Swift 6.4+](https://img.shields.io/badge/Swift-6.4%2B-F05138?logo=swift&logoColor=white)](https://swift.org)
 [![Platforms](https://img.shields.io/badge/Platforms-iOS%2015%2B%20%7C%20macOS%2012%2B%20%7C%20tvOS%2015%2B%20%7C%20watchOS%209%2B%20%7C%20visionOS%201%2B%20%7C%20Linux-blue)](#installation)
 [![SPM](https://img.shields.io/badge/SPM-compatible-brightgreen)](Package.swift)
+[![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey)](LICENSE)
 
 EventBus is a typed, in-process event bus for Swift. Components publish Swift values and receive events through independent asynchronous subscriptions. Each event carries metadata and context that lets handlers correlate related events.
 
