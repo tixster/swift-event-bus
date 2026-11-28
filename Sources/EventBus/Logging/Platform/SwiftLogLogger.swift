@@ -1,6 +1,6 @@
 #if SwiftLog && !canImport(Darwin)
 
-    import Logging
+    public import Logging
 
     public struct SwiftLogLogger: EventLogger {
 
