@@ -23,6 +23,11 @@ Use the library with Swift 6.4 or later on Linux and supported Apple platforms. 
 - ``EventSubscriber``
 - ``EventSubscription``
 
+### Examples
+
+- <doc:BookEvents>
+- <doc:ServiceTracing>
+
 ### Configure delivery
 
 - ``EventBusConfiguration``

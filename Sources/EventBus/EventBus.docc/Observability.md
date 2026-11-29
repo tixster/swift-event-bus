@@ -27,6 +27,8 @@ Build a tracer provider with your configured span processor and call `OpenTeleme
 
 Use `OpenTelemetryPropagation.extract(from:)` to read incoming HTTP headers and supply the result as the envelope's `context:`. Publish the envelope and handle it with `observe` or `consume`. Use `propagation.inject(envelope, into: &headers)` in the handler to propagate the trace to an outgoing HTTP request. Header names are matched case-insensitively. The default SDK bridge and Swift OTel use W3C Trace Context.
 
+Follow <doc:ServiceTracing> for a complete example of linking EventBus and HTTP spans across a SwiftUI app and two Hummingbird services.
+
 On Apple platforms, `OpenTelemetrySDKBackend.addSignposts(to:)` adds an Instruments processor to a tracer provider. It works alongside configured exporters. Its intervals use the `OpenTelemetry` subsystem by default. Supply a custom `OSLog` via `log:` to change the subsystem and category. Choose one signpost source per operation to avoid duplicate intervals.
 
 ## Inject the bus into features and tests

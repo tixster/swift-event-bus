@@ -23,3 +23,5 @@ Duplicate detection is off by default. Set `deduplication: .lastEvents(n)` with 
 Each ``EventEnvelope`` carries its ID, timestamp, correlation ID, optional causation ID, string metadata, typed context, and payload. A root event defaults its correlation ID to its own ID. When a handler publishes another event, the new envelope inherits the correlation ID and uses the parent event's ID as its causation ID.
 
 The `observe`, `consume`, and `subscription.handle` APIs restore the envelope's task-local context while the handler runs. In a manual loop, use `envelope.withContext` when you only need context restoration. Define an ``EventContextKey`` and store a value in ``EventContextValues`` to carry typed values through a chain of events.
+
+In <doc:BookEvents>, follow event timestamps, correlation IDs, and causation IDs as a chapter moves through three subscribers.

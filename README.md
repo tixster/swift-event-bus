@@ -87,11 +87,17 @@ Pass `traits: ["Observability"]` to the package dependency to enable observabili
 
 With `Observability` enabled, create a bus with `EventBus(instrumentation: [.logging(), .metrics, .tracing])`. The application configures the metrics and tracing backends.
 
-## Example app
+## Examples
 
-Open [BookmarkEvents.xcodeproj](Examples/BookmarkEvents/BookmarkEvents.xcodeproj) in Xcode 27 or later. Run the `BookmarkEvents` scheme on My Mac or an iOS simulator. The app uses the local package and requires macOS 14+ or iOS 17+.
+### Book Events
 
-Toggle a bookmark to see one subscriber update the catalog while another records the event in the journal. The **Handling** menu switches between consumption APIs. To inspect diagnostics, filter Console or Instruments by subsystem `dev.eventbus.BookmarkEvents` and category `EventBus`.
+Open [BookEvents.xcodeproj](Examples/BookEvents/BookEvents.xcodeproj) in Xcode 27 or later. Run the `BookEvents` scheme on My Mac or an iOS simulator. The app uses the local package and requires macOS 14+ or iOS 17+.
+
+In **Bookmarks**, compare how two subscribers handle the same event. In **Chapter Download**, follow timestamped events as separate Swift modules fetch the chapter text and images in parallel. Cancel the download to discard its partial results, or let the storage module save both in one SwiftData transaction. The [Book Events guide](Examples/BookEvents/README.md) describes both flows and the content sources.
+
+### Service Tracing
+
+Run the SwiftUI client on macOS or an iOS Simulator and send an order through the `orders` and `billing` Hummingbird services. Follow the HTTP calls and event handlers in one OpenTelemetry trace, with timings for each step. The [Service Tracing guide](Examples/ServiceTracing/README.md) includes launch commands, service configuration, and the span hierarchy.
 
 ## Documentation
 
