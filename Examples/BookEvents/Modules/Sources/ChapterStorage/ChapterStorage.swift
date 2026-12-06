@@ -1,6 +1,5 @@
 import ChapterEvents
 import EventBus
-import Foundation
 
 public struct ChapterStorage: Sendable {
     private let database: ChapterDatabase
@@ -11,13 +10,14 @@ public struct ChapterStorage: Sendable {
 
     public init(
         database: ChapterDatabase,
-        subscriber: any EventSubscriber,
+        chapters: EventSubscription<ChapterDownloaded>,
+        illustrations: EventSubscription<ChapterImagesDownloaded>,
         publisher: any EventPublisher,
         onSaving: @escaping @MainActor @Sendable () throws -> Void
     ) {
         self.database = database
-        chapters = subscriber.subscribe(to: ChapterDownloaded.self)
-        illustrations = subscriber.subscribe(to: ChapterImagesDownloaded.self)
+        self.chapters = chapters
+        self.illustrations = illustrations
         self.publisher = publisher
         self.onSaving = onSaving
     }
@@ -25,23 +25,22 @@ public struct ChapterStorage: Sendable {
     public func consume() async throws {
         // Pending results belong to this consumer lifetime and are discarded when it ends.
         let downloads = ChapterAssembly()
-        try await withThrowingTaskGroup(of: Void.self) { group in
+        try await withThrowingDiscardingTaskGroup { group in
             group.addTask {
                 try await chapters.consume { event in
-                    try await saveIfReady(.text(event.payload.chapter), event.correlationID, in: downloads)
+                    try await saveIfReady(.text(event.payload.chapter), in: downloads)
                 }
             }
             group.addTask {
                 try await illustrations.consume { event in
-                    try await saveIfReady(.images(event.payload.illustrations), event.correlationID, in: downloads)
+                    try await saveIfReady(.images(event.payload.illustrations), in: downloads)
                 }
             }
-            while try await group.next() != nil {}
         }
     }
 
-    private func saveIfReady(_ part: ChapterPart, _ correlationID: UUID, in downloads: ChapterAssembly) async throws {
-        guard let chapter = await downloads.receive(part, correlationID: correlationID) else { return }
+    private func saveIfReady(_ part: ChapterPart, in downloads: ChapterAssembly) async throws {
+        guard let chapter = await downloads.receive(part) else { return }
         try await onSaving()
         try await database.save(chapter)
         try publisher.publishChapterEvent(ChapterSaved(chapter: chapter))
@@ -54,26 +53,18 @@ private enum ChapterPart: Sendable {
 }
 
 private actor ChapterAssembly {
-    private struct PendingChapter {
-        var text: ChapterDocument?
-        var illustrations: [DownloadedIllustration]?
-    }
+    private var text: ChapterDocument?
+    private var illustrations: [DownloadedIllustration]?
 
-    private var pending: [UUID: PendingChapter] = [:]
-
-    func receive(_ part: ChapterPart, correlationID: UUID) -> DownloadedChapter? {
-        var entry = pending[correlationID, default: PendingChapter()]
+    func receive(_ part: ChapterPart) -> DownloadedChapter? {
         switch part {
-        case .text(let text): entry.text = text
-        case .images(let illustrations): entry.illustrations = illustrations
+        case .text(let text): self.text = text
+        case .images(let illustrations): self.illustrations = illustrations
         }
 
-        guard let text = entry.text, let illustrations = entry.illustrations else {
-            pending[correlationID] = entry
-            return nil
-        }
-
-        pending.removeValue(forKey: correlationID)
+        guard let text, let illustrations else { return nil }
+        self.text = nil
+        self.illustrations = nil
         return DownloadedChapter(id: text.id, title: text.title, text: text.text, illustrations: illustrations)
     }
 }

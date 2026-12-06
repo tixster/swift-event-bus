@@ -1,28 +1,32 @@
+import DequeModule
+
 #if canImport(FoundationEssentials)
-    import FoundationEssentials
+    public import FoundationEssentials
 #else
-    import Foundation
+    public import Foundation
 #endif
 
-public protocol EventBusProtocol: EventPublisher, EventSubscriber {}
+public typealias EventBusProtocol = EventPublisher & EventSubscriber
 
 public final class EventBus: EventBusProtocol {
 
     private enum Delivery {
         case enqueued
-        case dropped(UUID)
+        case dropped(UUID, evictedBuffered: Bool)
         case terminated
     }
 
     private struct Subscriber: Sendable {
         let id: UUID
         let eventName: String
+        let correlationID: UUID?
         let yield: @Sendable (any Sendable) -> Delivery
         let finish: @Sendable () -> Void
     }
 
     private struct State: Sendable {
         var topics: [ObjectIdentifier: [UUID: Subscriber]] = [:]
+        var replay: [ObjectIdentifier: Deque<any Sendable>] = [:]
         var deduplicator: EventDeduplicator?
         var closed: Bool = false
     }
@@ -63,7 +67,7 @@ public final class EventBus: EventBusProtocol {
     }
 
     deinit {
-        close()?.forEach { $0.finish() }
+        close()?.subscribers.forEach { $0.finish() }
     }
 
     public convenience init(deduplication: DeduplicationPolicy) {
@@ -81,13 +85,28 @@ public final class EventBus: EventBusProtocol {
     private func deliver<E: Event>(_ envelope: EventEnvelope<E>) -> PublishResult {
         let topic = ObjectIdentifier(E.self)
         let name = envelope.eventName
-        let publication: Publication = state.withLock { state in
-            guard !state.closed else { return .closed }
+        let replayCapacity = configuration.replayCapacity(for: E.self)
+        let correlationID = envelope.correlationID
+        let (publication, evicted): (Publication, (any Sendable)?) = state.withLock { state in
+            guard !state.closed else { return (.closed, nil) }
             guard state.deduplicator?.insert(envelope.id) != false else {
-                return .duplicate
+                return (.duplicate, nil)
             }
-            return .accepted(subscribers: state.topics[topic].map { Array($0.values) } ?? [])
+            var evicted: (any Sendable)?
+            if replayCapacity > 0 {
+                state.replay[topic, default: []].append(envelope)
+                if state.replay[topic, default: []].count > replayCapacity {
+                    evicted = state.replay[topic]?.popFirst()
+                }
+            }
+            let subscribers =
+                state.topics[topic]?.values.filter {
+                    $0.correlationID == nil || $0.correlationID == correlationID
+                } ?? []
+            return (.accepted(subscribers: subscribers), evicted)
         }
+        // An evicted payload may run its own code when released.
+        defer { withExtendedLifetime(evicted) {} }
         switch publication {
         case .closed:
             observer?.record(.rejected(eventID: envelope.id, eventName: name))
@@ -97,17 +116,17 @@ public final class EventBus: EventBusProtocol {
             return .duplicate
         case let .accepted(subscribers):
             var enqueued: Int = .zero
-            var unrecordedDrops: Int = .zero
+            var droppedIncoming: Int = .zero
+            var evictedBuffered: Int = .zero
             var drops: [(event: UUID, subscriber: UUID)] = []
             var terminated: Int = .zero
             subscribers.forEach { subscriber in
                 switch subscriber.yield(envelope) {
                 case .enqueued: enqueued += 1
-                case let .dropped(id):
+                case let .dropped(id, evicted):
+                    if evicted { evictedBuffered += 1 } else { droppedIncoming += 1 }
                     if observer != nil {
                         drops.append((id, subscriber.id))
-                    } else {
-                        unrecordedDrops += 1
                     }
                 case .terminated: terminated += 1
                 }
@@ -115,7 +134,7 @@ public final class EventBus: EventBusProtocol {
             let report = DeliveryReport(
                 subscribers: subscribers.count,
                 enqueued: enqueued,
-                dropped: drops.count + unrecordedDrops,
+                overflow: .init(droppedIncoming: droppedIncoming, evictedBuffered: evictedBuffered),
                 terminated: terminated
             )
             if let observer {
@@ -147,11 +166,46 @@ public final class EventBus: EventBusProtocol {
         to event: E.Type,
         bufferingPolicy: BufferingPolicy?
     ) -> EventSubscription<E> {
+        subscribe(to: event, replay: .zero, bufferingPolicy: bufferingPolicy)
+    }
+
+    /// Registers a subscription seeded with up to `count` recent accepted envelopes for this type.
+    /// Replay also respects the subscription's buffer capacity and precedes live delivery.
+    public func subscribe<E: Event>(
+        to event: E.Type,
+        replay count: Int,
+        bufferingPolicy: BufferingPolicy? = nil
+    ) -> EventSubscription<E> {
+        register(to: event, correlationID: nil, replay: count, bufferingPolicy: bufferingPolicy)
+    }
+
+    /// Subscribes to live and replayed envelopes with the given correlation ID.
+    /// Only matching envelopes enter the buffer. Register before publishing work for this correlation.
+    @discardableResult
+    public func subscribe<E: Event>(
+        to event: E.Type,
+        correlationID: UUID,
+        replay count: Int = 0,
+        bufferingPolicy: BufferingPolicy? = nil
+    ) -> EventSubscription<E> {
+        register(to: event, correlationID: correlationID, replay: count, bufferingPolicy: bufferingPolicy)
+    }
+
+    private func register<E: Event>(
+        to event: E.Type,
+        correlationID: UUID?,
+        replay count: Int,
+        bufferingPolicy: BufferingPolicy?
+    ) -> EventSubscription<E> {
+        precondition(count >= Int.zero, "Replay count must not be negative")
         let id = UUID()
         let topic = ObjectIdentifier(event)
         let name = E.eventName
+        let policy = bufferingPolicy ?? configuration.defaultBufferingPolicy
+        let replayCount = min(count, policy.capacity ?? count)
+        let evictsBuffered = if case .bufferingNewest(let capacity) = policy { capacity > 0 } else { false }
         let (stream, continuation) = AsyncStream<EventEnvelope<E>>.makeStream(
-            bufferingPolicy: (bufferingPolicy ?? configuration.defaultBufferingPolicy).resolveAsyncStream()
+            bufferingPolicy: policy.resolveAsyncStream()
         )
         continuation.onTermination = { [weak self] _ in
             guard let self else { return }
@@ -160,12 +214,13 @@ public final class EventBus: EventBusProtocol {
         let subscriber = Subscriber(
             id: id,
             eventName: name,
+            correlationID: correlationID,
             yield: { value in
                 // The topic key and this closure are both created from E.self.
                 let envelope = value as! EventEnvelope<E>
                 switch continuation.yield(envelope) {
                 case .enqueued: return .enqueued
-                case let .dropped(discarding): return .dropped(discarding.id)
+                case let .dropped(discarding): return .dropped(discarding.id, evictedBuffered: evictsBuffered)
                 case .terminated: return .terminated
                 @unknown default: return .terminated
                 }
@@ -177,6 +232,19 @@ public final class EventBus: EventBusProtocol {
 
         let registered: Bool = state.withLock { state in
             guard !state.closed else { return false }
+            // The stream is still private. Seed it before making it visible to publishers.
+            if replayCount > 0, let history = state.replay[topic] {
+                if let correlationID {
+                    let matching = history.lazy.filter { ($0 as! EventEnvelope<E>).correlationID == correlationID }
+                    for envelope in matching.suffix(replayCount) {
+                        _ = subscriber.yield(envelope)
+                    }
+                } else {
+                    for envelope in history.suffix(replayCount) {
+                        _ = subscriber.yield(envelope)
+                    }
+                }
+            }
             state.topics[topic, default: [:]][id] = subscriber
             return true
         }
@@ -205,7 +273,8 @@ public final class EventBus: EventBusProtocol {
 public extension EventBus {
 
     func shutdown() {
-        guard let subscribers = close() else { return }
+        guard let (subscribers, replay) = close() else { return }
+        defer { withExtendedLifetime(replay) {} }
         subscribers.forEach { $0.finish() }
         if let observer {
             for subscriber in subscribers {
@@ -219,14 +288,16 @@ public extension EventBus {
 
 private extension EventBus {
 
-    private func close() -> [Subscriber]? {
+    private func close() -> (subscribers: [Subscriber], replay: [ObjectIdentifier: Deque<any Sendable>])? {
         state.withLock { state in
             guard !state.closed else { return nil }
             state.closed = true
             let subscribers = state.topics.values.flatMap { $0.values }
+            let history = state.replay
             state.topics.removeAll()
+            state.replay.removeAll()
             state.deduplicator = nil
-            return subscribers
+            return (subscribers, history)
         }
     }
 

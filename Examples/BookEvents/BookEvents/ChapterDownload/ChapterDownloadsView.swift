@@ -63,25 +63,8 @@ private struct ChapterEventFlow: View {
     var body: some View {
         Panel("Event flow") {
             ForEach(events) { event in
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    Image(systemName: symbol(for: event))
-                        .foregroundStyle(.tint)
-                        .accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(event.stage)
-                            .font(.subheadline.weight(.semibold))
-                        Text(event.eventName)
-                            .font(.footnote.monospaced())
-                            .foregroundStyle(.secondary)
-                        EventTimestamp(date: event.timestamp)
-                    }
-                    Spacer(minLength: 8)
-                    if let duration = event.duration {
-                        Text(milliseconds(duration))
-                            .font(.footnote.monospacedDigit())
-                    }
-                }
-                .accessibilityElement(children: .combine)
+                let cause = events.first { $0.id == event.causationID }
+                ChapterEventRow(event: event, cause: cause)
             }
 
             if wasCancelled {
@@ -90,42 +73,123 @@ private struct ChapterEventFlow: View {
             }
 
             if let correlation = events.first?.correlationID {
-                DisclosureGroup("Event IDs") {
-                    identifier("Correlation ID", value: correlation.uuidString)
-                    ForEach(events) { event in
-                        identifier(event.eventName, value: event.id.uuidString)
-                        if let causation = event.causationID {
-                            identifier("Caused by", value: causation.uuidString)
+                Divider()
+                DisclosureGroup("Trace details") {
+                    ChapterTraceIdentifiers(correlationID: correlation, events: events)
+                        .padding(.top, 10)
+                }
+            }
+        }
+    }
+}
+
+private struct ChapterEventRow: View {
+    let event: ChapterDownloadLogEntry
+    let cause: ChapterDownloadLogEntry?
+
+    @Environment(\.locale) private var locale
+    @ScaledMetric(relativeTo: .subheadline) private var iconSize = 32.0
+
+    var body: some View {
+        let presentation = event.presentation
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: presentation.symbol)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.tint)
+                .frame(width: iconSize, height: iconSize)
+                .background(.quaternary, in: .rect(cornerRadius: 8))
+                .accessibilityHidden(true)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(presentation.title)
+                    .font(.headline)
+                if let cause {
+                    relationship(to: cause)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                Text(event.eventName)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 8) {
+                        EventTimestamp(date: event.timestamp)
+                        if let duration = event.duration {
+                            Text("·").accessibilityHidden(true)
+                            handlingTime(duration)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 4) {
+                        EventTimestamp(date: event.timestamp)
+                        if let duration = event.duration {
+                            handlingTime(duration)
                         }
                     }
                 }
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
-    private func symbol(for event: ChapterDownloadLogEntry) -> String {
-        switch event.eventName {
-        case ChapterDownloadRequested.eventName: "circle.fill"
-        case ChapterSaved.eventName: "arrow.triangle.merge"
-        default: "arrow.triangle.branch"
+    private func relationship(to cause: ChapterDownloadLogEntry) -> Text {
+        let title = Text(cause.presentation.title).fontWeight(.semibold)
+        if event.eventName == ChapterSaved.eventName {
+            return Text("Save triggered by \(title)")
         }
+        if cause.eventName == ChapterDownloadRequested.eventName {
+            return Text("Started by the download request")
+        }
+        return Text("Triggered by \(title)")
     }
 
-    private func identifier(_ label: String, value: String) -> some View {
+    private func handlingTime(_ duration: Duration) -> some View {
+        let parts = duration.components
+        let value = Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
+        let milliseconds = value.formatted(.number.precision(.fractionLength(1)).locale(locale))
+        return Text("Handler \(milliseconds) ms")
+            .font(.caption.monospacedDigit())
+            .foregroundStyle(.secondary)
+    }
+}
+
+private struct ChapterTraceIdentifiers: View {
+    let correlationID: UUID
+    let events: [ChapterDownloadLogEntry]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            let matchesRequest = events.contains {
+                $0.eventName == ChapterDownloadRequested.eventName && $0.id == correlationID
+            }
+            identifier(matchesRequest ? "Correlation ID (also the request ID)" : "Correlation ID", value: correlationID)
+            ForEach(events.filter { $0.id != correlationID }) { event in
+                identifier(event.presentation.title, value: event.id)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func identifier(_ label: String, value: UUID) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(label)
                 .font(.caption.weight(.semibold))
-            Text(value)
+            Text(value.uuidString)
                 .font(.caption.monospaced())
+                .foregroundStyle(.secondary)
                 .textSelection(.enabled)
         }
-        .padding(.vertical, 4)
     }
+}
 
-    private func milliseconds(_ duration: Duration) -> String {
-        let parts = duration.components
-        let value = Double(parts.seconds) * 1_000 + Double(parts.attoseconds) / 1e15
-        return "\(value.formatted(.number.precision(.fractionLength(1)))) ms"
+private extension ChapterDownloadLogEntry {
+    var presentation: (title: String, symbol: String) {
+        switch eventName {
+        case ChapterDownloadRequested.eventName: ("Download requested", "arrow.down.circle")
+        case ChapterDownloaded.eventName: ("Text downloaded", "doc.text")
+        case ChapterImagesDownloaded.eventName: ("Illustrations downloaded", "photo.on.rectangle")
+        case ChapterSaved.eventName: ("Chapter saved", "checkmark.circle")
+        default: (stage, "circle")
+        }
     }
 }
 

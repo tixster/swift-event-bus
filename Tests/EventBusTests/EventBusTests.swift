@@ -53,6 +53,30 @@ private struct TestLogger: EventLogger {
     #expect(observations.contains { if case .shutdown = $0 { true } else { false } })
 }
 
+@Test func configuredObserversRunInOrderAlongsideTheInitializerObserver() {
+    struct OrderedObserver: EventBusObserver {
+        let name: String
+        let calls: AdaptiveLock<[String]>
+
+        func record(_ observation: EventBusObservation) {
+            calls.withLock { $0.append(name) }
+        }
+    }
+
+    let calls = AdaptiveLock<[String]>([])
+    let bus = EventBus(
+        observer: OrderedObserver(name: "initializer", calls: calls),
+        instrumentation: [
+            .observer(OrderedObserver(name: "delivery", calls: calls)),
+            .observer(OrderedObserver(name: "audit", calls: calls)),
+        ]
+    )
+
+    #expect(bus.publish(Changed(value: 1)).isAccepted)
+    bus.shutdown()
+    #expect(calls.withLock { $0 } == ["initializer", "delivery", "audit", "initializer", "delivery", "audit"])
+}
+
 private func collect<E: Event>(_ subscription: EventSubscription<E>) async -> [EventEnvelope<E>] {
     var values: [EventEnvelope<E>] = []
     for await envelope in subscription {
@@ -91,6 +115,11 @@ func overflowReportsTheDiscardedEnvelope(policy: BufferingPolicy) async {
 
     #expect(result == .accepted(.init(subscribers: 1, enqueued: 0, dropped: 1, terminated: 0)))
     let keepsNewest = policy == .bufferingNewest(1)
+    guard case let .accepted(report) = result else {
+        Issue.record("Expected an accepted publication")
+        return
+    }
+    #expect(report.overflow == .init(droppedIncoming: keepsNewest ? 0 : 1, evictedBuffered: keepsNewest ? 1 : 0))
     #expect(await collect(subscription).map(\.id) == [keepsNewest ? second.id : first.id])
     let drops = recorder.recorded.compactMap { observation -> UUID? in
         if case let .dropped(id, subscriberID, _) = observation {
@@ -102,13 +131,64 @@ func overflowReportsTheDiscardedEnvelope(policy: BufferingPolicy) async {
     #expect(drops == [keepsNewest ? first.id : second.id])
 }
 
-@Test func zeroCapacityDropsWhenNoConsumerIsWaiting() async {
+@Test(arguments: [BufferingPolicy.bufferingNewest(0), .bufferingOldest(0)])
+func zeroCapacityDropsWhenNoConsumerIsWaiting(policy: BufferingPolicy) async {
     let bus = EventBus()
-    let subscription = bus.subscribe(to: Changed.self, bufferingPolicy: .bufferingNewest(0))
+    let subscription = bus.subscribe(to: Changed.self, bufferingPolicy: policy)
     let result = bus.publish(Changed(value: 1))
     bus.shutdown()
     #expect(result == .accepted(.init(subscribers: 1, enqueued: 0, dropped: 1, terminated: 0)))
+    guard case let .accepted(report) = result else {
+        Issue.record("Expected an accepted publication")
+        return
+    }
+    #expect(report.overflow == .init(droppedIncoming: 1, evictedBuffered: 0))
     #expect(await collect(subscription).isEmpty)
+}
+
+@Test func reportCountsBothOverflowOutcomesForTheSamePublication() async {
+    let bus = EventBus()
+    let newest = bus.subscribe(to: Changed.self, bufferingPolicy: .bufferingNewest(1))
+    let oldest = bus.subscribe(to: Changed.self, bufferingPolicy: .bufferingOldest(1))
+    let unbounded = bus.subscribe(to: Changed.self, bufferingPolicy: .unbounded)
+    bus.publish(Changed(value: 1))
+    let result = bus.publish(Changed(value: 2))
+    bus.shutdown()
+
+    #expect(result == .accepted(.init(subscribers: 3, enqueued: 1, dropped: 2, terminated: 0)))
+    guard case let .accepted(report) = result else {
+        Issue.record("Expected an accepted publication")
+        return
+    }
+    #expect(report.overflow == .init(droppedIncoming: 1, evictedBuffered: 1))
+    #expect(await collect(newest).map(\.payload.value) == [2])
+    #expect(await collect(oldest).map(\.payload.value) == [1])
+    #expect(await collect(unbounded).map(\.payload.value) == [1, 2])
+}
+
+@Test func replayCapacityOverridesUseConcreteTypesAndPreserveTheDefault() async {
+    struct DefaultCapacity: Event { let value: Int }
+
+    let defaults = EventBusConfiguration(replayCapacityPerType: 2)
+    let configuration = defaults.withReplayCapacity(1, for: Changed.self).withReplayCapacity(0, for: Other.self)
+    #expect(defaults.replayCapacity(for: Changed.self) == 2)
+    #expect(configuration.replayCapacity(for: Changed.self) == 1)
+    #expect(configuration.replayCapacity(for: Other.self) == 0)
+    #expect(configuration.replayCapacity(for: DefaultCapacity.self) == 2)
+    let bus = EventBus(configuration: configuration)
+    for value in 1...3 {
+        bus.publish(Changed(value: value))
+        bus.publish(Other())
+        bus.publish(DefaultCapacity(value: value))
+    }
+
+    let changed = bus.subscribe(to: Changed.self, replay: 3)
+    let disabled = bus.subscribe(to: Other.self, replay: 3)
+    let fallback = bus.subscribe(to: DefaultCapacity.self, replay: 3)
+    bus.shutdown()
+    #expect(await collect(changed).map(\.payload.value) == [3])
+    #expect(await collect(disabled).isEmpty)
+    #expect(await collect(fallback).map(\.payload.value) == [2, 3])
 }
 
 @Test func cancellationAndShutdownAreIdempotent() async {

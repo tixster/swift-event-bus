@@ -9,6 +9,17 @@
             self.instrument = instrument
         }
 
+        /// Returns outgoing trace headers using the active instrument.
+        /// Unrelated headers in `headers` are retained.
+        public static func traceHeaders<E: Event>(
+            for envelope: EventEnvelope<E>,
+            merging headers: [String: String] = [:]
+        ) -> [String: String] {
+            var outgoing = headers
+            Self().inject(envelope, into: &outgoing)
+            return outgoing
+        }
+
         /// Merges incoming trace context with any event context supplied by the caller.
         public func extract(
             from headers: [String: String],
@@ -39,6 +50,20 @@
                 }
                 carrier[normalizedKey] = value
             }
+        }
+    }
+
+    public extension EventPublisher {
+        /// Publishes an event with trace context extracted from the incoming HTTP headers.
+        /// The active instrument merges the headers into the current event context.
+        @discardableResult
+        func publish<E: Event>(
+            _ event: E,
+            traceHeaders: [String: String],
+            metadata: [String: String] = [:]
+        ) -> PublishResult {
+            let context = OpenTelemetryPropagation().extract(from: traceHeaders, into: EventContext.values)
+            return publish(EventEnvelope(metadata: metadata, context: context, payload: event))
         }
     }
 #endif

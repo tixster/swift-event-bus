@@ -8,8 +8,8 @@ public struct IllustrationDownloader: Sendable {
     private let subscription: EventSubscription<ChapterDownloadRequested>
     private let publisher: any EventPublisher
 
-    public init(subscriber: any EventSubscriber, publisher: any EventPublisher) {
-        subscription = subscriber.subscribe(to: ChapterDownloadRequested.self)
+    public init(subscription: EventSubscription<ChapterDownloadRequested>, publisher: any EventPublisher) {
+        self.subscription = subscription
         self.publisher = publisher
     }
 

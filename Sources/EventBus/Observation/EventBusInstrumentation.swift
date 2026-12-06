@@ -3,20 +3,50 @@
 #endif
 
 /// Diagnostics enabled for an individual event bus.
-public enum EventBusInstrumentation: Sendable {
-    case logging(any EventLogger = DefaultLogger())
+public struct EventBusInstrumentation: Sendable {
+    private let kind: Kind
+
+    public static func logging(_ logger: any EventLogger = DefaultLogger()) -> Self {
+        Self(kind: .logging(logger))
+    }
+
+    /// Receives lifecycle and delivery notifications. Add one entry per observer.
+    public static func observer(_ observer: any EventBusObserver) -> Self {
+        Self(kind: .observer(observer))
+    }
 
     #if Metrics
-        case metrics
+        public static let metrics = Self(kind: .metrics)
     #endif
 
     #if OSSignposts && canImport(Darwin) && canImport(os)
-        case signposts(OSSignposter = OSSignposter(subsystem: "swift-event-bus", category: "EventBus"))
+        public static func signposts(
+            _ signposter: OSSignposter = OSSignposter(subsystem: "swift-event-bus", category: "EventBus")
+        ) -> Self {
+            Self(kind: .signposts(signposter))
+        }
     #endif
 
     #if Tracing
-        case tracing
+        public static let tracing = Self(kind: .tracing)
     #endif
+
+    private enum Kind: Sendable {
+        case logging(any EventLogger)
+        case observer(any EventBusObserver)
+
+        #if Metrics
+            case metrics
+        #endif
+
+        #if OSSignposts && canImport(Darwin) && canImport(os)
+            case signposts(OSSignposter)
+        #endif
+
+        #if Tracing
+            case tracing
+        #endif
+    }
 }
 
 extension EventBusInstrumentation {
@@ -31,9 +61,11 @@ extension EventBusInstrumentation {
         #endif
 
         for option in options {
-            switch option {
+            switch option.kind {
             case .logging(let logger):
                 observers.append(LoggingEventBusObserver(logger: logger))
+            case .observer(let observer):
+                observers.append(observer)
             #if Metrics
                 case .metrics:
                     if !metricsEnabled {

@@ -64,6 +64,17 @@ public extension EventSubscription {
         AsyncIterator(subscription: self)
     }
 
+    /// Consumes the first available envelope and ends the subscription.
+    /// Returns `nil` if the stream finishes empty and throws `CancellationError` on task cancellation.
+    func next() async throws -> Element? {
+        defer { cancel() }
+        try Task.checkCancellation()
+        var iterator = makeAsyncIterator()
+        let envelope = await iterator.next()
+        try Task.checkCancellation()
+        return envelope
+    }
+
     /// Runs one handler with the envelope's context and this subscription's instrumentation.
     /// The caller controls iteration and cancellation.
     func handle<Result>(
@@ -83,10 +94,22 @@ public extension EventSubscription {
     func consume(
         handler: nonisolated(nonsending) (Element) async throws -> Void
     ) async rethrows {
+        try await consume(limit: nil, handler: handler)
+    }
+
+    internal func consume(
+        limit: Int?,
+        handler: nonisolated(nonsending) (Element) async throws -> Void
+    ) async rethrows {
         defer { cancel() }
+        var remaining = limit
         for await envelope in self {
             guard !Task.isCancelled else { break }
             try await handle(envelope, operation: handler)
+            if let current = remaining {
+                if current == 1 { break }
+                remaining = current - 1
+            }
         }
     }
 

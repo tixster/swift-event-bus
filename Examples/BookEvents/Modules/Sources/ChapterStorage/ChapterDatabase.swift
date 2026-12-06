@@ -8,8 +8,8 @@ final class StoredChapter {
     var title: String
     var text: String
     var savedAt: Date
-    @Relationship(deleteRule: .cascade, inverse: \StoredIllustration.chapter) var illustrations: [StoredIllustration] =
-        []
+    @Relationship(deleteRule: .cascade, inverse: \StoredIllustration.chapter)
+    var illustrations: [StoredIllustration] = []
 
     init(chapterID: String, title: String, text: String) {
         self.chapterID = chapterID

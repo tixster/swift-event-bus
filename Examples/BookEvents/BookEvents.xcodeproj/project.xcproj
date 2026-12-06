@@ -18,43 +18,14 @@
         "OSSignposts",
         "Tracing",
       ],
+    }, {
+      "kind": "local",
+      "path": "Modules",
     },
-    { "kind": "local", "path": "Modules" },
   ],
   "files": [
+    { "kind": "folder", "path": "BookEvents", "target-membership": [ "BookEvents" ] },
     {
-      "kind": "group",
-      "path": "BookEvents",
-      "children": [
-        { "path": "BookEventsApp.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-        {
-          "kind": "group",
-          "path": "Bookmarks",
-          "children": [
-            { "path": "BookmarkDemo.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-            { "path": "BookmarksView.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-          ],
-        },
-        {
-          "kind": "group",
-          "path": "ChapterDownload",
-          "children": [
-            { "path": "ChapterDownloadDemo.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-            { "path": "ChapterDownloadSession.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-            { "path": "ChapterDownloadsView.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-            { "path": "ChapterEventJournal.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-          ],
-        },
-        {
-          "kind": "group",
-          "path": "Shared",
-          "children": [
-            { "path": "EventTimestamp.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-            { "path": "Panel.swift", "target-membership": [ "BookEvents/compile-sources" ] },
-          ],
-        },
-      ],
-    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -77,8 +48,7 @@
           "package": "..",
           "product-name": "EventBus",
           "build-phase": { "build-phase": "frameworks" },
-        },
-        {
+        }, {
           "package": "Modules",
           "product-name": "BookEventsModules",
           "build-phase": { "build-phase": "frameworks" },

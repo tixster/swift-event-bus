@@ -69,6 +69,29 @@ Each subscription supports one consuming iterator and defaults to `.bufferingNew
 
 Use `bus.observe` to register immediately and handle events in a separate task, or `bus.consume` to handle events in the current task. Both restore the envelope's task-local context so child events inherit the correlation ID and record the parent event ID.
 
+Use `subscription.next()` for one envelope, `observe(..., limit:)` for a fixed number of handler calls, and `waitForAny` or `waitForAll` to coordinate multiple subscriptions. Subscriptions support `AsyncSequence` operators such as `filter` and `map`, plus `debounce` and `throttle`. Configure `replayCapacityPerType` to let new subscribers request recent envelopes. In SwiftUI, `.onEvent(_:from:perform:)` ties a subscription to a view task.
+
+Use `subscribe(to:correlationID:)` to receive events for one operation on a shared bus. Set replay capacity for individual types with `withReplayCapacity(_:for:)`. For tests, supply a `Clock` to the timing operators or multi-event waits.
+
+See [Getting started](Sources/EventBus/EventBus.docc/GettingStarted.md) for usage and platform availability.
+
+## Handle one confirmation
+
+Use a limited observer when a feature needs to react to one event and then stop listening. Reuse `BookmarkChanged` from the quick start with a fresh bus.
+
+```swift
+let bus = EventBus()
+let confirmation = bus.observe(BookmarkChanged.self, limit: 1) { envelope in
+    print("Updated bookmark for \(envelope.payload.bookID)")
+}
+
+bus.publish(BookmarkChanged(bookID: "123", isBookmarked: true))
+await confirmation.value
+bus.shutdown()
+```
+
+`observe` registers before it returns. The task finishes after the handler runs once. If the feature closes while waiting, cancel the task with `confirmation.cancel()`.
+
 ## Optional integrations
 
 Pass `traits: ["Observability"]` to the package dependency to enable observability APIs, then select instrumentation when creating the bus. All integration traits are disabled by default. SwiftPM combines the traits requested across the dependency graph.

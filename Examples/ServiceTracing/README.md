@@ -82,6 +82,21 @@ printf '\n'
 
 Each endpoint returns a JSON array. Match the Orders HTTP client span's `id` to the Billing HTTP server span's `parentID`. Both use the same `traceID`. The final span has `operation` set to `event.consume` and `eventName` set to `payment.authorized`. For each span, subtract `startedAt` from `endedAt` to get seconds.
 
+### Summarize the trace in the terminal
+
+After the payment handler finishes, use `jq` and the same `trace_id` to print a line for each span in start order. The last column is the span duration in milliseconds.
+
+```sh
+{
+  curl -fsS "http://127.0.0.1:8080/traces/${trace_id}"
+  printf '\n'
+  curl -fsS "http://127.0.0.1:8081/traces/${trace_id}"
+} | jq -rs 'add | sort_by(.startedAt)[] |
+  [.service, .operation, (.eventName // "-"), (((.endedAt - .startedAt) * 1000) | round)] | @tsv'
+```
+
+Look for the Billing `event.consume` row for `order.placed` to find the time spent authorizing payment. The later `payment.authorized` row records handling of the resulting event.
+
 ## Follow the trace
 
 The app groups the trace by process. Each event shows its publish and handler durations. Each HTTP transition shows the route, the caller's round-trip time, and the server's handling time. A process's start offset is relative to the first span. Open **Trace details** for the individual spans in parent order.
@@ -119,3 +134,11 @@ Both HTTP hops send `{"orderID":"order-123"}` as the body. The sender reads even
 | `503 Service Unavailable` | The receiving event could not be queued. Confirm the service is running and retry after the consumer has drained its buffer. |
 | The app times out waiting for a trace | Check both health endpoints on the default ports. If Orders already returned `202`, look for `Failed to forward order.placed` in Orders or `Failed to process order.placed` in Billing. |
 | `GET /traces/{traceID}` returns `[]` | Query after spans end, use the exact trace ID, and check whether newer spans have displaced the trace from the local store. |
+
+To exercise validation, submit an empty order ID. Expect HTTP `400 Bad Request`. The route rejects the input before publishing `order.placed`.
+
+```sh
+curl -i http://127.0.0.1:8080/orders \
+  -H 'Content-Type: application/json' \
+  --data '{"orderID":""}'
+```

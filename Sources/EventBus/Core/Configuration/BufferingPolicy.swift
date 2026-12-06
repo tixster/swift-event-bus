@@ -6,6 +6,13 @@ public enum BufferingPolicy: Sendable, Equatable {
 
 extension BufferingPolicy {
 
+    var capacity: Int? {
+        switch self {
+        case .unbounded: nil
+        case .bufferingNewest(let capacity), .bufferingOldest(let capacity): capacity
+        }
+    }
+
     func resolveAsyncStream<Element>() -> AsyncStream<Element>.Continuation.BufferingPolicy {
         switch self {
         case .unbounded: .unbounded

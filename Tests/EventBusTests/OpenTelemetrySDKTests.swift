@@ -96,6 +96,68 @@
         case handleInLoop
     }
 
+    @Test func httpTraceHelpersPreserveEventContextAndForwardTheConsumerSpan() async throws {
+        enum RequestSource: EventContextKey {
+            typealias Value = String
+        }
+
+        let exporter = InMemoryExporter()
+        let provider = TracerProviderBuilder()
+            .add(spanProcessor: SimpleSpanProcessor(spanExporter: exporter))
+            .build()
+        defer { provider.shutdown() }
+        let tracer = OTelTracer(
+            tracerProvider: provider,
+            propagator: W3CTraceContextPropagator(),
+            instrumentationName: "swift-event-bus"
+        )
+        let propagation = OpenTelemetryPropagation(instrument: tracer)
+        let incoming = ["Traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"]
+        let upstream = try #require(propagation.extract(from: incoming).serviceContext?.otelSpanContext)
+        var context = EventContextValues()
+        context[RequestSource.self] = "orders"
+        let parent = EventEnvelope(context: context, payload: SDKEvent())
+        let bus = EventBus(instrumentation: [.tracing])
+        let publisher: any EventPublisher = bus
+        let handler = withTracer(tracer) {
+            bus.observe(SDKEvent.self, limit: 1) { received in
+                let headers = OpenTelemetryPropagation.traceHeaders(
+                    for: received,
+                    merging: ["Content-Type": "application/json", "TraceParent": "stale value"]
+                )
+                let forwarded = propagation.extract(from: headers).serviceContext?.otelSpanContext
+                #expect(headers["Content-Type"] == "application/json")
+                #expect(headers["TraceParent"] == nil)
+                #expect(forwarded?.traceId == upstream.traceId)
+                #expect(forwarded?.spanId == InstrumentationContext.current?.otelSpanContext?.spanId)
+                #expect(received.correlationID == parent.correlationID)
+                #expect(received.causationID == parent.id)
+                #expect(received.context[RequestSource.self] == "orders")
+                #expect(received.metadata["source"] == "http")
+            }
+        }
+
+        let result = await withTracer(tracer) {
+            await parent.withContext {
+                publisher.publish(SDKEvent(), traceHeaders: incoming, metadata: ["source": "http"])
+            }
+        }
+        bus.shutdown()
+        await handler.value
+        #expect(result.isAccepted)
+
+        provider.forceFlush()
+        let spans = exporter.getFinishedSpanItems()
+        let producer = try #require(spans.first { $0.name == "event.publish" })
+        let consumer = try #require(spans.first { $0.name == "event.consume" })
+        #expect(producer.parentSpanId == upstream.spanId)
+        #expect(consumer.parentSpanId == producer.spanId)
+
+        let headers = ["Accept": "application/json"]
+        let untraced = EventEnvelope(context: .init(), payload: SDKEvent())
+        #expect(OpenTelemetryPropagation.traceHeaders(for: untraced, merging: headers) == headers)
+    }
+
     @Test(.timeLimit(.minutes(1)), arguments: Consumption.allCases)
     func configuredBusTracesProtocolPublisherAndSubscriber(entryPoint: Consumption) async throws {
         let exporter = InMemoryExporter()

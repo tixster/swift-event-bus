@@ -14,11 +14,8 @@ nonisolated struct ChapterDownloadSession {
     let database: ChapterDatabase
 
     func download(onSaving: @escaping OnSaving, report: @escaping Report) async throws -> DownloadedChapter {
-        let logger = DefaultLogger(subsystem: "dev.eventbus.BookEvents", category: "EventBus", minimumLevel: .trace)
-        let signposter = OSSignposter(subsystem: "dev.eventbus.BookEvents", category: "EventBus")
-        let bus = EventBus(instrumentation: [.logging(logger), .signposts(signposter), .tracing])
         let (updates, continuation) = AsyncStream<ChapterJournalUpdate>.makeStream()
-        let publisher = ChapterEventJournal(publisher: bus, updates: continuation)
+        let publisher = ChapterEventJournal(publisher: Self.bus, updates: continuation)
 
         async let journal: Void = reportUpdates(updates, report: report)
         let result: Result<DownloadedChapter, any Error>
@@ -28,7 +25,7 @@ nonisolated struct ChapterDownloadSession {
                     continuation.yield(.trace(span))
                 },
                 operation: {
-                    try await run(on: bus, publisher: publisher, onSaving: onSaving)
+                    try await run(publisher: publisher, onSaving: onSaving)
                 }
             )
             result = .success(downloaded)
@@ -47,14 +44,28 @@ nonisolated struct ChapterDownloadSession {
     }
 
     private func run(
-        on bus: EventBus,
         publisher: any EventPublisher,
         onSaving: @escaping OnSaving
     ) async throws -> DownloadedChapter {
-        let chapter = ChapterDownloader(subscriber: bus, publisher: publisher)
-        let images = IllustrationDownloader(subscriber: bus, publisher: publisher)
-        let storage = ChapterStorage(database: database, subscriber: bus, publisher: publisher, onSaving: onSaving)
-        let saved = bus.subscribe(to: ChapterSaved.self)
+        let request = EventEnvelope(correlationID: nil, causationID: nil, payload: Self.request)
+        let correlationID = request.correlationID
+        let bus = Self.bus
+        let chapter = ChapterDownloader(
+            subscription: bus.subscribe(to: ChapterDownloadRequested.self, correlationID: correlationID),
+            publisher: publisher
+        )
+        let images = IllustrationDownloader(
+            subscription: bus.subscribe(to: ChapterDownloadRequested.self, correlationID: correlationID),
+            publisher: publisher
+        )
+        let storage = ChapterStorage(
+            database: database,
+            chapters: bus.subscribe(to: ChapterDownloaded.self, correlationID: correlationID),
+            illustrations: bus.subscribe(to: ChapterImagesDownloaded.self, correlationID: correlationID),
+            publisher: publisher,
+            onSaving: onSaving
+        )
+        let saved = bus.subscribe(to: ChapterSaved.self, correlationID: correlationID)
 
         return try await withThrowingTaskGroup(of: DownloadedChapter?.self) { group in
             group.addTask {
@@ -70,16 +81,12 @@ nonisolated struct ChapterDownloadSession {
                 return nil
             }
             group.addTask {
-                var iterator = saved.makeAsyncIterator()
-                return await iterator.next()?.payload.chapter
+                try await saved.next()?.payload.chapter
             }
-            defer {
-                group.cancelAll()
-                bus.shutdown()
-            }
+            defer { group.cancelAll() }
 
             try Task.checkCancellation()
-            guard case let .accepted(delivery) = publisher.publish(Self.request),
+            guard case let .accepted(delivery) = publisher.publish(request),
                 delivery.enqueued == 2, delivery.dropped == 0
             else {
                 throw ChapterSessionError.requestNotDelivered
@@ -94,6 +101,12 @@ nonisolated struct ChapterDownloadSession {
 }
 
 private extension ChapterDownloadSession {
+    nonisolated static let bus: EventBus = {
+        let logger = DefaultLogger(subsystem: "dev.eventbus.BookEvents", category: "EventBus", minimumLevel: .trace)
+        let signposter = OSSignposter(subsystem: "dev.eventbus.BookEvents", category: "EventBus")
+        return EventBus(instrumentation: [.logging(logger), .signposts(signposter), .tracing])
+    }()
+
     nonisolated static let request = ChapterDownloadRequested(
         chapterID: "alice-chapter-1",
         title: "Down the Rabbit-Hole",

@@ -8,6 +8,16 @@ Define an ``Event`` type for each message your application sends. A bus routes e
 
 Use the library with Swift 6.4 or later on Linux and supported Apple platforms. Optional SwiftPM traits add integrations for dependency injection, logging, metrics, tracing, and Instruments.
 
+## Find an example for your task
+
+| Task | Example |
+| --- | --- |
+| Wait for several operations before updating a screen | <doc:GettingStarted#Wait-for-events> |
+| Catch up a subscriber that opens after events were published | <doc:DeliveryAndContext#Replay> |
+| Connect events produced by separate handlers | <doc:DeliveryAndContext#Context-propagation> |
+| Observe delivery and lifecycle events | <doc:Observability#Register-custom-observers> |
+| Follow a request across two processes | <doc:ServiceTracing> |
+
 ## Topics
 
 ### Essentials
